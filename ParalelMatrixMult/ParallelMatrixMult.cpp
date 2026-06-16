@@ -5,8 +5,11 @@
 #include <mpi.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <fstream>
 #include <vector>
 
 #ifdef _WIN32
@@ -15,6 +18,7 @@
 
 static const int ROOT = 0;
 static const int SEED = 7;
+static const int PRINT_LIMIT = 25;
 
 void fillMatrices(std::vector<double>& A, std::vector<double>& B, int n)
 {
@@ -74,6 +78,86 @@ void multiplyBlock(
     }
 }
 
+void multiplyReference(
+    const std::vector<double>& A,
+    const std::vector<double>& B,
+    std::vector<double>& C,
+    int n
+)
+{
+    std::fill(C.begin(), C.end(), 0.0);
+
+    for (int i = 0; i < n; ++i) {
+        for (int k = 0; k < n; ++k) {
+            double a = A[i * n + k];
+
+            for (int j = 0; j < n; ++j) {
+                C[i * n + j] += a * B[k * n + j];
+            }
+        }
+    }
+}
+
+bool compareMatrices(
+    const std::vector<double>& actual,
+    const std::vector<double>& expected,
+    double& maxDifference,
+    double eps = 1e-9
+)
+{
+    if (actual.size() != expected.size()) {
+        maxDifference = -1.0;
+        return false;
+    }
+
+    maxDifference = 0.0;
+
+    for (size_t i = 0; i < actual.size(); ++i) {
+        double diff = std::abs(actual[i] - expected[i]);
+
+        if (diff > maxDifference) {
+            maxDifference = diff;
+        }
+
+        if (diff > eps) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void printMatrix(const char* title, const std::vector<double>& M, int n)
+{
+    std::printf("\n%s:\n", title);
+
+    for (int i = 0; i < n; ++i) {
+        for (int j = 0; j < n; ++j) {
+            std::printf("%10.2f ", M[i * n + j]);
+        }
+
+        std::printf("\n");
+    }
+}
+
+void appendTestResult(
+    const char* method,
+    int n,
+    int workers,
+    bool passed,
+    double maxDifference
+)
+{
+    std::ofstream file("test_results.txt", std::ios::app);
+
+    file << method
+        << "; N=" << n
+        << "; workers=" << workers
+        << "; maxDifference=" << maxDifference
+        << "; result=" << (passed ? "PASSED" : "FAILED")
+        << "\n";
+}
+
 int main(int argc, char* argv[])
 {
     MPI_Init(&argc, &argv);
@@ -88,10 +172,19 @@ int main(int argc, char* argv[])
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     MPI_Comm_size(MPI_COMM_WORLD, &procCount);
 
+    bool checkMode = (argc > 1 && std::strcmp(argv[1], "--check") == 0);
+
     int n = 500;
 
-    if (argc > 1) {
-        n = std::atoi(argv[1]);
+    if (checkMode) {
+        if (argc > 2) {
+            n = std::atoi(argv[2]);
+        }
+    }
+    else {
+        if (argc > 1) {
+            n = std::atoi(argv[1]);
+        }
     }
 
     if (n <= 0) {
@@ -120,6 +213,7 @@ int main(int argc, char* argv[])
     std::vector<double> A;
     std::vector<double> B(n * n);
     std::vector<double> C;
+    std::vector<double> expected;
 
     if (rank == ROOT) {
         A.resize(n * n);
@@ -127,11 +221,21 @@ int main(int argc, char* argv[])
 
         fillMatrices(A, B, n);
 
-        std::printf("=== Parallel Matrix Multiplication with MPI ===\n");
-        std::printf("Operation: C = A * B\n");
-        std::printf("Matrix size: %d x %d\n", n, n);
-        std::printf("Number of processes: %d\n", procCount);
-        std::printf("Partitioning method: horizontal row blocks of matrix A\n\n");
+        if (checkMode) {
+            expected.resize(n * n);
+            multiplyReference(A, B, expected, n);
+
+            std::printf("=== MPI Matrix Multiplication Correctness Check ===\n");
+            std::printf("Matrix size: %d x %d\n", n, n);
+            std::printf("Number of processes: %d\n\n", procCount);
+        }
+        else {
+            std::printf("=== Parallel Matrix Multiplication with MPI ===\n");
+            std::printf("Operation: C = A * B\n");
+            std::printf("Matrix size: %d x %d\n", n, n);
+            std::printf("Number of processes: %d\n", procCount);
+            std::printf("Partitioning method: horizontal row blocks of matrix A\n\n");
+        }
     }
 
     std::vector<double> localA(localRows * n);
@@ -173,6 +277,35 @@ int main(int argc, char* argv[])
         ROOT,
         MPI_COMM_WORLD
     );
+
+    if (checkMode) {
+        int testPassed = 1;
+        double maxDifference = 0.0;
+
+        if (rank == ROOT) {
+            bool passed = compareMatrices(C, expected, maxDifference);
+            testPassed = passed ? 1 : 0;
+
+            std::printf("Max element-wise difference: %.12f\n", maxDifference);
+            std::printf("Correctness test: %s\n", passed ? "PASSED" : "FAILED");
+            std::printf("Result written to test_results.txt\n");
+
+            if (n <= PRINT_LIMIT) {
+                printMatrix("Matrix A", A, n);
+                printMatrix("Matrix B", B, n);
+                printMatrix("MPI result C", C, n);
+                printMatrix("Reference result", expected, n);
+            }
+
+            appendTestResult("MPI", n, procCount, passed, maxDifference);
+        }
+
+        MPI_Bcast(&testPassed, 1, MPI_INT, ROOT, MPI_COMM_WORLD);
+
+        MPI_Finalize();
+
+        return testPassed ? 0 : 1;
+    }
 
     double endTime = MPI_Wtime();
     double localTime = endTime - startTime;

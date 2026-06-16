@@ -5,8 +5,11 @@
 #include <omp.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <fstream>
 #include <vector>
 
 #ifdef _WIN32
@@ -14,6 +17,7 @@
 #endif
 
 static const int SEED = 7;
+static const int PRINT_LIMIT = 25;
 
 void fillMatrices(std::vector<double>& A, std::vector<double>& B, int n)
 {
@@ -67,6 +71,85 @@ void multiplyOpenMP(
         threadTimes[tid] = localEnd - localStart;
     }
 }
+void multiplyReference(
+    const std::vector<double>& A,
+    const std::vector<double>& B,
+    std::vector<double>& C,
+    int n
+)
+{
+    std::fill(C.begin(), C.end(), 0.0);
+
+    for (int i = 0; i < n; ++i) {
+        for (int k = 0; k < n; ++k) {
+            double a = A[i * n + k];
+
+            for (int j = 0; j < n; ++j) {
+                C[i * n + j] += a * B[k * n + j];
+            }
+        }
+    }
+}
+
+bool compareMatrices(
+    const std::vector<double>& actual,
+    const std::vector<double>& expected,
+    double& maxDifference,
+    double eps = 1e-9
+)
+{
+    if (actual.size() != expected.size()) {
+        maxDifference = -1.0;
+        return false;
+    }
+
+    maxDifference = 0.0;
+
+    for (size_t i = 0; i < actual.size(); ++i) {
+        double diff = std::abs(actual[i] - expected[i]);
+
+        if (diff > maxDifference) {
+            maxDifference = diff;
+        }
+
+        if (diff > eps) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void printMatrix(const char* title, const std::vector<double>& M, int n)
+{
+    std::printf("\n%s:\n", title);
+
+    for (int i = 0; i < n; ++i) {
+        for (int j = 0; j < n; ++j) {
+            std::printf("%10.2f ", M[i * n + j]);
+        }
+
+        std::printf("\n");
+    }
+}
+
+void appendTestResult(
+    const char* method,
+    int n,
+    int workers,
+    bool passed,
+    double maxDifference
+)
+{
+    std::ofstream file("test_results.txt", std::ios::app);
+
+    file << method
+        << "; N=" << n
+        << "; workers=" << workers
+        << "; maxDifference=" << maxDifference
+        << "; result=" << (passed ? "PASSED" : "FAILED")
+        << "\n";
+}
 
 int main(int argc, char* argv[])
 {
@@ -74,15 +157,28 @@ int main(int argc, char* argv[])
     SetConsoleOutputCP(65001);
 #endif
 
+    bool checkMode = (argc > 1 && std::strcmp(argv[1], "--check") == 0);
+
     int n = 500;
     int threadCount = 4;
 
-    if (argc > 1) {
-        n = std::atoi(argv[1]);
-    }
+    if (checkMode) {
+        if (argc > 2) {
+            n = std::atoi(argv[2]);
+        }
 
-    if (argc > 2) {
-        threadCount = std::atoi(argv[2]);
+        if (argc > 3) {
+            threadCount = std::atoi(argv[3]);
+        }
+    }
+    else {
+        if (argc > 1) {
+            n = std::atoi(argv[1]);
+        }
+
+        if (argc > 2) {
+            threadCount = std::atoi(argv[2]);
+        }
     }
 
     if (n <= 0) {
@@ -98,8 +194,14 @@ int main(int argc, char* argv[])
     std::vector<double> A(n * n);
     std::vector<double> B(n * n);
     std::vector<double> C(n * n);
+    std::vector<double> expected;
 
     fillMatrices(A, B, n);
+
+    if (checkMode) {
+        expected.resize(n * n);
+        multiplyReference(A, B, expected, n);
+    }
 
     std::vector<int> rowsPerThread;
     std::vector<double> threadTimes;
@@ -120,6 +222,29 @@ int main(int argc, char* argv[])
         rowsPerThread,
         threadTimes
     );
+
+    if (checkMode) {
+        double maxDifference = 0.0;
+        bool passed = compareMatrices(C, expected, maxDifference);
+
+        std::printf("=== OpenMP Matrix Multiplication Correctness Check ===\n");
+        std::printf("Matrix size: %d x %d\n", n, n);
+        std::printf("Number of threads: %d\n", threadCount);
+        std::printf("Max element-wise difference: %.12f\n", maxDifference);
+        std::printf("Correctness test: %s\n", passed ? "PASSED" : "FAILED");
+        std::printf("Result written to test_results.txt\n");
+
+        if (n <= PRINT_LIMIT) {
+            printMatrix("Matrix A", A, n);
+            printMatrix("Matrix B", B, n);
+            printMatrix("OpenMP result C", C, n);
+            printMatrix("Reference result", expected, n);
+        }
+
+        appendTestResult("OpenMP", n, threadCount, passed, maxDifference);
+
+        return passed ? 0 : 1;
+    }
 
     double endTime = omp_get_wtime();
     double openmpTime = endTime - startTime;
