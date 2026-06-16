@@ -1,0 +1,13 @@
+Sequential; N=100; workers=1; maxDifference=0; result=PASSED
+MPI; N=100; workers=2; maxDifference=0; result=PASSED
+MPI; N=100; workers=4; maxDifference=0; result=PASSED
+MPI; N=100; workers=8; maxDifference=0; result=PASSED
+MPI; N=500; workers=4; maxDifference=0; result=PASSED
+OpenMP; N=100; workers=2; maxDifference=0; result=PASSED
+OpenMP; N=100; workers=4; maxDifference=0; result=PASSED
+OpenMP; N=100; workers=8; maxDifference=0; result=PASSED
+OpenMP; N=500; workers=4; maxDifference=0; result=PASSED
+Sequential; N=10; workers=1; maxDifference=0; result=PASSED
+Sequential; N=5; workers=1; maxDifference=0; result=PASSED
+MPI; N=5; workers=4; maxDifference=0; result=PASSED
+OpenMP; N=5; workers=4; maxDifference=0; result=PASSED
